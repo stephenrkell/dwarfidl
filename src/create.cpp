@@ -60,6 +60,25 @@ template <typename T> inline T node_text_to(Tree *node) {
 
 namespace dwarfidl
 {
+	/* Base types may be named canonically, as libdwarfpp does (e.g. "uint$32");
+	 * if the name doesn't resolve, look for a base type with that canonical name. */
+	static iterator_base resolve_ident(const iterator_base& context, const string& ident)
+	{
+		std::vector<string> name(1, ident);
+		iterator_base found = context.root().scoped_resolve(context, name.begin(), name.end());
+		if (found) return found;
+		auto cus = context.root().begin().children().subseq_of<compile_unit_die>();
+		for (auto i_cu = cus.first; i_cu != cus.second; ++i_cu)
+		{
+			auto bts = i_cu.children_here().subseq_of<base_type_die>();
+			for (auto i_bt = bts.first; i_bt != bts.second; ++i_bt)
+			{
+				if (i_bt->get_byte_size() && i_bt->get_canonical_name() == ident) return i_bt;
+			}
+		}
+		return iterator_base::END;
+	}
+
 	attribute_value make_attribute_value(Tree *d, 
 		const iterator_base& context, 
 		Dwarf_Half attr,
@@ -90,9 +109,7 @@ namespace dwarfidl
 				if (attr != DW_AT_name) 
 				{
 					/* unless we're naming something, resolve this ident */
-					std::vector<string> name(1, unescape_ident(identifier));
-					auto found = context.root().scoped_resolve(context,
-						name.begin(), name.end());
+					auto found = resolve_ident(context, unescape_ident(identifier));
 					if (!found || found.tag_here() == 0 || found.offset_here() == 0) 
 					{
 						throw ident_not_found(identifier);
@@ -271,9 +288,8 @@ namespace dwarfidl
 						 * the latter case. */
 						if (to_lower_copy(string(CCP(GET_TEXT(attr)))) == "name") break;
 					
-						vector<string> name(1, string(unescape_ident(CCP(GET_TEXT(value)))));
-						iterator_base found = parent.root().scoped_resolve(parent, 
-							name.begin(), name.end());
+						iterator_base found = resolve_ident(parent,
+							unescape_ident(CCP(GET_TEXT(value))));
 						if (!found) {
 							 cerr << "Could not resolve name " << CCP(TO_STRING_TREE(value)) << ", postponing to next pass" << endl;
 							 postpone.push_back(pair<const iterator_base&, Tree*>(parent, d));
